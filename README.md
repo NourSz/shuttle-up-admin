@@ -1,0 +1,4 @@
+# Shuttle Up Admin — V0.1
+Mobile-first PWA demonstration. All records are fictional; no backend, credentials or real player records are included. Payment/attendance selections are in memory only and reset on reload. No write requests are made. Verified fees show all demo Paid entries, including removed paid cancellations; this is a dashboard preview, not final reconciliation. Attendance uses the existing Yes / No-show terminology.
+
+Upload all files to the root of a separate GitHub repository, enable Pages from main / root, open the published HTTPS page and add it to the home screen. Test on iPhone Safari and Android Chrome. The service worker caches only static demo assets. Before live integration, establish authentication, authorization and a read-only UAT data adapter; do not expose personal records or secrets in the repository. Production is unchanged.
