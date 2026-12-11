@@ -1,9 +1,44 @@
 'use strict';
-const initial=[['DEMO-001','Player A','Player','Paid','Yes'],['DEMO-002','Player B','Player','Unpaid',''],['DEMO-003','Player C','Player','Waived','Yes'],['DEMO-004','Player D','Player','',''],['DEMO-005','Player E','Waiting','',''],['DEMO-006','Player F','Waiting','',''],['DEMO-007','Player G','Removed','Paid','No-show']];
-let rows=initial.map(x=>[...x]),filter='All';
-const $=id=>document.getElementById(id);
-const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
-function totals(){const confirmed=rows.filter(r=>r[2]==='Player').length; $('capacity').textContent=`${confirmed}/16 players`; $('progress').value=confirmed;const data=[['Confirmed',confirmed],['Waiting',rows.filter(r=>r[2]==='Waiting').length],['Verified fees','RM'+rows.filter(r=>r[3]==='Paid').length*8],['Present',rows.filter(r=>r[4]==='Yes').length]];$('metrics').replaceChildren(...data.map(([label,value])=>{const d=el('div','metric');d.append(el('strong','',value),el('span','',label));return d}));}
-function dropdown(row,index,label,choices){const l=el('label','',label),s=el('select');s.setAttribute('aria-label',`${label} for ${row[1]}`);for(const [value,caption] of choices){const o=el('option','',caption);o.value=value;s.append(o)}s.value=row[index];s.addEventListener('change',()=>{row[index]=s.value;totals()});l.append(s);return l;}
-function render(){totals();const q=$('search').value.trim().toLowerCase();const visible=rows.filter(r=>(filter==='All'||r[2]===filter)&&`${r[0]} ${r[1]}`.toLowerCase().includes(q));$('list').replaceChildren(...visible.map(r=>{const d=el('article','person'),top=el('div','split'),name=el('div');name.append(el('strong','',r[1]),el('small','',`${r[0]} · RM8`));top.append(name,el('span','tag',r[2]));d.append(top);const controls=el('div','controls');controls.append(dropdown(r,3,'Payment',[['','Pending'],['Paid','Paid'],['Unpaid','Unpaid'],['Waived','Waived']]),dropdown(r,4,'Attendance',[['','Pending'],['Yes','Yes (present)'],['No-show','No-show']]));d.append(controls);return d}));if(!visible.length)$('list').append(el('p','','No matching registrations.'));}
-document.querySelectorAll('[data-filter]').forEach(b=>b.addEventListener('click',()=>{filter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));render()}));$('search').addEventListener('input',render);$('reset').addEventListener('click',()=>{rows=initial.map(x=>[...x]);$('search').value='';document.querySelector('[data-filter="All"]').click()});render();if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(console.warn);
+const $ = id => document.getElementById(id);
+let generation = 0;
+let expiryTimer;
+function reset(message = 'Sign in with your authorised Google account.') {
+  generation++; clearTimeout(expiryTimer);
+  $('heading').textContent = 'Welcome back'; $('message').textContent = message;
+  $('account').hidden = true; $('role').textContent = ''; $('googleButton').hidden = false;
+  $('retry').hidden = true;
+}
+async function credential(response) {
+  const current = ++generation;
+  $('googleButton').hidden = true; $('retry').hidden = true;
+  $('message').textContent = 'Checking committee access…';
+  try {
+    const endpoint = new URL(CONFIG.endpoint);
+    if (endpoint.origin !== 'https://script.google.com' || !/^\/macros\/s\/[\w-]+\/exec$/.test(endpoint.pathname) || endpoint.search || endpoint.hash) throw new Error('configuration');
+    const res = await fetch(endpoint.href, {method:'POST', credentials:'omit', cache:'no-store', redirect:'follow', headers:{'Content-Type':'text/plain;charset=UTF-8'}, body:JSON.stringify({action:'checkAccess',credential:response.credential}), signal:AbortSignal.timeout(20000)});
+    if (!res.ok) throw new Error('network');
+    const result = await res.json();
+    if (current !== generation) return;
+    if (result.ok !== true || !['Owner','Admin'].includes(result.role) || !Number.isFinite(result.expiresAt) || result.expiresAt <= Date.now()) {
+      reset('Access denied or unavailable. Contact the club owner if needed.'); return;
+    }
+    $('heading').textContent = 'Access granted'; $('message').textContent = 'Google identity and test access verified.';
+    $('role').textContent = 'Access level: ' + result.role; $('account').hidden = false;
+    expiryTimer = setTimeout(() => reset('Test session expired. Please sign in again.'), Math.min(result.expiresAt-Date.now(), 15*60*1000));
+  } catch (_) {
+    if (current !== generation) return;
+    reset('Unable to verify access. Check the UAT endpoint and browser connection.');
+  } finally { response = null; }
+}
+function init() {
+  reset();
+  if (!CONFIG.endpoint) { $('message').textContent = 'Setup required: configure the UAT endpoint in config.js.'; return; }
+  if (!window.google?.accounts?.id) { $('message').textContent = 'Google Sign-In unavailable. Try again online.'; $('retry').hidden=false; return; }
+  google.accounts.id.initialize({client_id:CONFIG.clientId,callback:credential,auto_select:false,ux_mode:'popup'});
+  google.accounts.id.renderButton($('googleButton'),{theme:'outline',size:'large',text:'signin_with',shape:'rectangular'});
+}
+$('logout').addEventListener('click',()=>{window.google?.accounts?.id?.disableAutoSelect();reset('Signed out of Shuttle Up.');});
+$('retry').addEventListener('click',()=>location.reload());
+const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=init;script.onerror=()=>{$('message').textContent='Google Sign-In could not load.';$('retry').hidden=false;};document.head.append(script);
+// Remove old V0.1 service worker if this origin/path previously hosted it.
+if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then(rs=>Promise.all(rs.filter(r=>r.scope===new URL('./',location.href).href).map(r=>r.unregister()))).catch(()=>{});
